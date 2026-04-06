@@ -116,6 +116,16 @@ class CatalogService:
         init_db()
         conn = get_connection()
         try:
+            # Check if database is already populated to avoid 10-minute startup duplicates
+            try:
+                cursor = conn.cursor()
+                cursor.execute("SELECT COUNT(*) FROM domain_summary")
+                if cursor.fetchone()[0] > 0:
+                    print("[INFO] Catalog database already populated. Skipping redundant CSV ingestion.")
+                    return
+            except Exception:
+                pass  # Table might not exist yet, proceed with ingestion
+
             for filename, meta in CSV_MAPPINGS.items():
                 csv_path = os.path.join(self.catalog_dir, f"{filename}.csv")
                 if not os.path.exists(csv_path):

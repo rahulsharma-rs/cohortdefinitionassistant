@@ -5,14 +5,7 @@ COPY Frontend/package*.json ./
 RUN npm install
 COPY Frontend/ ./
 RUN npm run build
-# --- Stage 2: Download GCS Data ---
-FROM google/cloud-sdk:slim AS data-downloader
-WORKDIR /data
-ARG BUCKET_NAME=my-clinical-catalog-data
-# Cloud Build will automatically authenticate this command
-RUN gcloud storage cp -r gs://${BUCKET_NAME}/* .
-
-# --- Stage 3: Final Image ---
+# --- Stage 2: Final Image ---
 FROM python:3.11-slim
 WORKDIR /app
 
@@ -42,12 +35,8 @@ ENV MKL_NUM_THREADS=1
 # Copy backend code
 COPY Backend/ ./Backend/
 
-# Copy the pre-downloaded CSV files into the catalog directory
-COPY --from=data-downloader /data/*.csv /app/Backend/catelogue/
-
-# Copy the SQLite database and FAISS vector dictionary into the database directory
-COPY --from=data-downloader /data/cohort.db /app/database/cohort.db
-COPY --from=data-downloader /data/storage/ /app/database/storage/
+# Copy the pre-built vector database and SQL storage to run statelessly
+COPY database/ ./database/
 
 # Copy built frontend assets from Stage 1
 COPY --from=frontend-builder /app/Frontend/dist ./Frontend/dist
@@ -63,5 +52,9 @@ ENV VECTOR_DB_PATH=/app/database/storage
 ENV CATALOG_DIR=/app/Backend/catelogue
 ENV CATALOG_DESCRIPTION_FILE=/app/Backend/EHR_Population_catelogue.txt
 
-# Start the application using gunicorn for production
-CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:$PORT --workers 1 --timeout 0 --chdir Backend app:app"]
+# Start the application using gunicorn with gevent async workers for concurrency
+# IMPORTANT: Keep workers at 3. Each worker loads ~5.3GB of BERT/vector data.
+# 9+ workers would exhaust the 22GB VM RAM. gevent gives each worker 1000 async
+# connection slots, so 3 workers = 3000 concurrent connections without blocking.
+RUN pip install gunicorn[gevent]
+CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:$PORT --workers 3 --worker-class gevent --worker-connections 1000 --timeout 0 --chdir Backend app:app"]

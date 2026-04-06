@@ -60,3 +60,11 @@ Backend/logs/
 Backend/catelogue/
 Backend/catelogue/*.csv
 Backend/catelogue/*.txt
+
+# AI Agent System (Antigravity / Gemini)
+.agent/
+.agents/
+_agent/
+_agents/
+standards/
+.gemini/

@@ -1,0 +1,33 @@
+# Ignore Git files
+.git
+.gitignore
+
+# Ignore environment files containing secrets
+.env
+Backend/.env
+Frontend/.env
+**/.env
+**/.env.*
+
+# Ignore Python specific files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+venv/
+env/
+.venv/
+.env/
+
+# Ignore Frontend Node modules and build logs
+Frontend/node_modules
+Frontend/npm-debug.log*
+Frontend/yarn-debug.log*
+Frontend/yarn-error.log*
+
+# (Optional) You can ignore the database if you plan on mounting it,
+# but since you are explicitly baking it in per your recent changes, we leave it out of this block.
+# database/

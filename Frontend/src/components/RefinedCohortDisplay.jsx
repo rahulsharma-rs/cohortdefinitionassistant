@@ -10,6 +10,41 @@ export default function RefinedCohortDisplay({ result }) {
   const verification = result.verification_status || {};
   const terminology = result.terminology_mappings || {};
 
+  // Build a refined cohort definition paragraph if one isn't provided
+  const buildCohortParagraph = () => {
+    if (definition.human_readable_summary) return definition.human_readable_summary;
+    const parts = [];
+    if (definition.study_objective) {
+      parts.push(definition.study_objective);
+    }
+    const inc = definition.inclusion_criteria || [];
+    if (inc.length > 0) {
+      const criteria = inc.map(c => (typeof c === 'string' ? c : c.description)).filter(Boolean);
+      if (criteria.length > 0) {
+        parts.push(`Inclusion criteria: ${criteria.join('; ')}.`);
+      }
+    }
+    const exc = definition.exclusion_criteria || [];
+    if (exc.length > 0) {
+      const criteria = exc.map(c => (typeof c === 'string' ? c : c.description)).filter(Boolean);
+      if (criteria.length > 0) {
+        parts.push(`Exclusion criteria: ${criteria.join('; ')}.`);
+      }
+    }
+    if (definition.index_event?.description) {
+      parts.push(`Index event: ${definition.index_event.description}.`);
+    }
+    if (definition.baseline_window?.days_before_index) {
+      parts.push(`Baseline window: ${definition.baseline_window.days_before_index} days before index.`);
+    }
+    if (definition.followup_window?.days_after_index) {
+      parts.push(`Follow-up window: ${definition.followup_window.days_after_index} days after index.`);
+    }
+    return parts.join(' ') || null;
+  };
+
+  const cohortParagraph = buildCohortParagraph();
+
   return (
     <div className="card refined-cohort" id="refined-cohort-display">
       <div className="card__header">
@@ -27,15 +62,20 @@ export default function RefinedCohortDisplay({ result }) {
         </div>
       </div>
 
-      {/* Natural Language Summary */}
-      {definition.human_readable_summary && (
-        <Section title="Cohort Summary">
-          <div className="refined-cohort__objective" style={{ background: 'var(--color-surface)', borderLeft: '3px solid var(--color-success)', fontStyle: 'italic' }}>
-            {definition.human_readable_summary}
+      {/* Refined Cohort Definition Paragraph — synthesized summary */}
+      {cohortParagraph && (
+        <Section title="Cohort Definition">
+          <div className="refined-cohort__objective" style={{ 
+            background: 'linear-gradient(135deg, var(--color-primary-light), var(--color-surface))', 
+            borderLeft: '4px solid var(--color-primary)', 
+            fontSize: '0.93rem',
+            lineHeight: '1.7'
+          }}>
+            {cohortParagraph}
           </div>
         </Section>
       )}
-
+    
       {/* Study Objective */}
       {definition.study_objective && (
         <Section title="Study Objective">

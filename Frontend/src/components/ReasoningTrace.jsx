@@ -1,71 +1,109 @@
 import React from 'react';
 
 /**
- * ReasoningTrace — Displays transparent reasoning steps for the pipeline.
+ * ReasoningTrace — Displays transparent reasoning steps with a thinking-process feel.
  */
-export default function ReasoningTrace({ steps, activeTabId }) {
+export default function ReasoningTrace({ steps, activeTabId, activeStatus, isStepActive }) {
   if (!steps || steps.length === 0) {
     return (
-      <div className="card" style={{ textAlign: 'center', padding: 'var(--space-2xl)', color: 'var(--color-text-tertiary)' }}>
-        <p>Start refinement to see clinical reasoning steps...</p>
+      <div className="reasoning-empty">
+        <div className="reasoning-empty__icon">🧠</div>
+        <p className="reasoning-empty__title">Waiting for AI reasoning</p>
+        <p className="reasoning-empty__subtitle">
+          Submit a cohort description to watch the AI think through each step of the refinement process.
+        </p>
       </div>
     );
   }
 
-  // Filter steps by activeTabId if it matches a step name, 
-  // or show all for better visibility if tab switching is fast.
-  // Given the requirement, we'll show all but highlight or focus? 
-  // User asked for "each point in this panel as tab". 
-  // So when a tab is clicked, we should strictly show that step's reasoning if possible.
-  
+  // Map tab keys to strings found within the reasoning step names
+  const matchMap = {
+    inference: 'Inference',
+    expansion: 'Expansion',
+    drafting: 'Draft',
+    refinement: 'Refinement',
+    terminology: 'Terminology',
+    verification: 'Verification',
+    revision: 'Revision',
+  };
+
   const filteredSteps = steps.filter(s => {
     if (!activeTabId) return true;
-
-    // Map tab keys to strings found within the reasoning step names
-    const matchMap = {
-      inference: 'Inference',
-      expansion: 'Expansion',
-      drafting: 'Draft',
-      refinement: 'Refinement',
-      terminology: 'Terminology',
-      verification: 'Verification',
-      revision: 'Revision'
-    };
-
     const searchStr = matchMap[activeTabId];
     if (!searchStr) return false;
-
     return s.step.toLowerCase().includes(searchStr.toLowerCase());
   });
 
   return (
     <div className="reasoning-trace-container">
-      <ul className="reasoning-trace__list" style={{ borderLeft: 'none', marginLeft: 0 }}>
+      {/* Thinking header */}
+      <div className="reasoning-trace__header">
+        <span className="reasoning-trace__header-icon">🧠</span>
+        <span className="reasoning-trace__header-title">Agent Reasoning</span>
+        <span className="reasoning-trace__header-count">
+          {filteredSteps.length} step{filteredSteps.length !== 1 ? 's' : ''} recorded
+        </span>
+      </div>
+
+      {/* Live thinking indicator when agent is actively processing */}
+      {isStepActive && activeStatus && (
+        <div className="reasoning-thinking">
+          <div className="reasoning-thinking__shimmer"></div>
+          <div className="reasoning-thinking__content">
+            <div className="reasoning-thinking__dots">
+              <span></span><span></span><span></span>
+            </div>
+            <span className="reasoning-thinking__text">{activeStatus}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Reasoning timeline */}
+      <div className="reasoning-timeline">
         {filteredSteps.length > 0 ? (
-          filteredSteps.map((step, i) => (
-            <li key={i} className="card reasoning-trace__item" style={{ marginBottom: 'var(--space-md)' }}>
-              <div className="card__header">
-                <div className={`process-step__icon ${step.status === 'completed' ? 'process-step__icon--completed' : step.status === 'failed' ? 'process-step__icon--failed' : 'process-step__icon--active'}`} style={{ width: 20, height: 20, fontSize: '0.6rem' }}>
-                  {step.status === 'completed' ? '✓' : step.status === 'failed' ? '✕' : '●'}
+          filteredSteps.map((step, i) => {
+            const isCompleted = step.status === 'completed';
+            const isFailed = step.status === 'failed';
+            const isActive = step.status === 'active' || step.status === 'running';
+
+            return (
+              <div 
+                key={i} 
+                className={`reasoning-step ${isCompleted ? 'reasoning-step--completed' : ''} ${isFailed ? 'reasoning-step--failed' : ''} ${isActive ? 'reasoning-step--active' : ''}`}
+              >
+                {/* Timeline connector */}
+                {i < filteredSteps.length - 1 && (
+                  <div className={`reasoning-step__connector ${isCompleted ? 'reasoning-step__connector--completed' : ''}`}></div>
+                )}
+
+                {/* Step indicator */}
+                <div className={`reasoning-step__indicator ${isCompleted ? 'reasoning-step__indicator--completed' : ''} ${isFailed ? 'reasoning-step__indicator--failed' : ''}`}>
+                  {isCompleted ? '✓' : isFailed ? '✕' : '●'}
                 </div>
-                <div className="card__title" style={{ fontSize: '0.9rem' }}>{step.step}</div>
+
+                {/* Step content */}
+                <div className="reasoning-step__body">
+                  <div className="reasoning-step__title">{step.step}</div>
+                  <div className="reasoning-step__summary">{step.summary}</div>
+                  {isFailed && (
+                    <div className="reasoning-step__error">
+                      ⚠️ {step.error || 'Step failed'}
+                    </div>
+                  )}
+                </div>
               </div>
-              <p style={{ fontSize: '0.9rem', color: 'var(--color-text-secondary)', lineHeight: 1.6 }}>
-                {step.summary}
-              </p>
-              {step.status === 'failed' && (
-                <div style={{ color: 'var(--color-error)', fontSize: '0.8rem', marginTop: 'var(--space-sm)' }}>
-                  ⚠️ {step.error || 'Step failed'}
-                </div>
-              )}
-            </li>
-          ))
+            );
+          })
         ) : (
-          <div className="card" style={{ textAlign: 'center', padding: 'var(--space-2xl)', color: 'var(--color-text-tertiary)' }}>
-            <p>No reasoning steps recorded for this stage yet.</p>
+          <div className="reasoning-empty reasoning-empty--inline">
+            <p className="reasoning-empty__subtitle">
+              {isStepActive 
+                ? 'Agent is thinking — reasoning will appear here momentarily...' 
+                : 'No reasoning steps recorded for this stage yet.'}
+            </p>
           </div>
         )}
-      </ul>
+      </div>
     </div>
   );
 }

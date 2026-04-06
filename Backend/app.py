@@ -24,7 +24,7 @@ from agents.status_agent import generate_status
 # In Docker, Frontend/dist will be in the same root
 static_folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Frontend", "dist")
 app = Flask(__name__, static_folder=static_folder)
-CORS(app, origins=["http://localhost:5173", "http://localhost:3000"])
+CORS(app)  # Allow all origins — app is access-controlled at the Nginx/network level
 
 # ── Initialize services on startup ───────────────────────────────────────────
 

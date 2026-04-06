@@ -175,7 +175,9 @@ export default function App() {
             ) : (
               <ReasoningTrace 
                 steps={reasoningSteps} 
-                activeTabId={activeTabId} 
+                activeTabId={activeTabId}
+                activeStatus={activeStatus}
+                isStepActive={activeStep === activeTabId}
               />
             )}
           </div>

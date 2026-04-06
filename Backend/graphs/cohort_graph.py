@@ -45,20 +45,26 @@ class CohortState(TypedDict):
 
 
 # ── Shared services (initialized once) ───────────────────────────────────────
+import threading
 
 _catalog_service = None
 _vector_service = None
 _retrieval_service = None
+_services_lock = threading.Lock()
 
 
 def _init_services():
     global _catalog_service, _vector_service, _retrieval_service
-    if _catalog_service is None:
-        _catalog_service = CatalogService()
-        _vector_service = VectorService()
-        if not _vector_service.is_built:
-            _vector_service.build_index()
-        _retrieval_service = RetrievalService(_catalog_service, _vector_service)
+    if _catalog_service is not None:
+        return _catalog_service, _vector_service, _retrieval_service
+    with _services_lock:
+        # Double-check after acquiring lock
+        if _catalog_service is None:
+            _catalog_service = CatalogService()
+            _vector_service = VectorService()
+            if not _vector_service.is_built:
+                _vector_service.build_index()
+            _retrieval_service = RetrievalService(_catalog_service, _vector_service)
     return _catalog_service, _vector_service, _retrieval_service
 
 
@@ -68,13 +74,21 @@ def inference_node(state: CohortState) -> dict:
     """Run study inference agent."""
     try:
         result = inference_agent.run(state["user_input"])
+        # Build detailed summary
+        parts = [f"Study type: {result.get('study_type', 'Unknown')}."]
+        if result.get('target_population'):
+            parts.append(f"Target population: {result['target_population']}.")
+        if result.get('primary_outcome'):
+            parts.append(f"Primary outcome: {result['primary_outcome']}.")
+        if result.get('key_variables'):
+            vars_list = result['key_variables'] if isinstance(result['key_variables'], list) else [result['key_variables']]
+            parts.append(f"Key variables: {', '.join(str(v) for v in vars_list[:5])}.")
         return {
             "study_inference": result,
             "reasoning_steps": state["reasoning_steps"] + [{
                 "step": "Study Inference",
                 "status": "completed",
-                "summary": f"Study type: {result.get('study_type', 'Unknown')}. "
-                          f"Target: {result.get('target_population', 'Unknown')}.",
+                "summary": " ".join(parts),
             }],
             "status": "inference_complete",
         }
@@ -102,13 +116,41 @@ def expansion_node(state: CohortState) -> dict:
             state["study_inference"],
             summary_text,
         )
+        # Build detailed summary of what was expanded
+        targeted = result.get("targeted_csvs", [])
+        domain_names = [t.get("dimension", t.get("csv_id", "unknown")) for t in targeted]
+        summary_parts = []
+        # List the dimensions that were identified
+        if domain_names:
+            summary_parts.append(f"Identified {len(domain_names)} EHR catalog domains: {', '.join(domain_names)}.")
+        # Summarize expanded criteria dimensions
+        dim_details = []
+        if result.get("conditions", {}).get("inclusion"):
+            dim_details.append(f"conditions ({len(result['conditions']['inclusion'])} inclusion)")
+        if result.get("medications", {}).get("inclusion"):
+            dim_details.append(f"medications ({len(result['medications']['inclusion'])} inclusion)")
+        if result.get("measurements", {}).get("criteria"):
+            dim_details.append(f"measurements ({len(result['measurements']['criteria'])})")
+        if result.get("procedures", {}).get("inclusion"):
+            dim_details.append(f"procedures ({len(result['procedures']['inclusion'])} inclusion)")
+        if result.get("demographics"):
+            demo = result["demographics"]
+            demo_bits = []
+            if demo.get("age_range"): demo_bits.append(f"age {demo['age_range']}")
+            if demo.get("gender"): demo_bits.append(f"gender: {demo['gender']}")
+            if demo_bits:
+                dim_details.append(f"demographics ({', '.join(demo_bits)})")
+        if result.get("outcomes", {}).get("primary"):
+            dim_details.append(f"primary outcome: {result['outcomes']['primary']}")
+        if dim_details:
+            summary_parts.append(f"Expanded criteria across: {'; '.join(dim_details)}.")
         return {
             "expanded_criteria": result,
-            "targeted_domains": result.get("targeted_csvs", []),
+            "targeted_domains": targeted,
             "reasoning_steps": state["reasoning_steps"] + [{
                 "step": "Criteria Expansion",
                 "status": "completed",
-                "summary": f"Expanded criteria and identified {len(result.get('targeted_csvs', []))} relevant catalog domains for grounding.",
+                "summary": " ".join(summary_parts) if summary_parts else f"Expanded criteria across {len(targeted)} domains.",
             }],
             "status": "expansion_complete",
         }
@@ -131,13 +173,29 @@ def drafting_node(state: CohortState) -> dict:
             state["study_inference"],
             state["expanded_criteria"],
         )
+        # Build detailed summary of the draft
+        inc = result.get("inclusion_criteria", [])
+        exc = result.get("exclusion_criteria", [])
+        summary_parts = []
+        summary_parts.append(f"Drafted cohort with {len(inc)} inclusion and {len(exc)} exclusion criteria.")
+        # List the criteria names
+        inc_names = [c.get('description', c.get('id', str(c)))[:80] if isinstance(c, dict) else str(c)[:80] for c in inc[:6]]
+        if inc_names:
+            summary_parts.append(f"Inclusion: {'; '.join(inc_names)}.")
+        exc_names = [c.get('description', c.get('id', str(c)))[:80] if isinstance(c, dict) else str(c)[:80] for c in exc[:4]]
+        if exc_names:
+            summary_parts.append(f"Exclusion: {'; '.join(exc_names)}.")
+        if result.get("index_event", {}).get("description"):
+            summary_parts.append(f"Index event: {result['index_event']['description'][:100]}.")
+        if result.get("study_objective"):
+            summary_parts.append(f"Objective: {result['study_objective'][:120]}.")
         return {
             "cohort_definition": result,
             "refinement_index": 0,
             "reasoning_steps": state["reasoning_steps"] + [{
                 "step": "Initial Draft",
                 "status": "completed",
-                "summary": f"Generated initial speculative draft. Starting targeted grounding in EHR domains.",
+                "summary": " ".join(summary_parts),
             }],
             "status": "drafting_complete",
         }
@@ -209,13 +267,29 @@ def terminology_node(state: CohortState) -> dict:
             state["cohort_definition"],
             retrieval_svc,
         )
+        # Build detailed summary listing mapped criteria
+        mappings_list = result.get("terminology_mappings", [])
+        mapped_details = []
+        for m in mappings_list:
+            cid = m.get("criterion_id", "")
+            desc = m.get("criterion_description", "")[:60]
+            concepts = m.get("mapped_concepts", [])
+            if concepts:
+                top = concepts[0]
+                vocab = top.get("vocabulary_id", "")
+                code = top.get("concept_code", "")
+                mapped_details.append(f"{cid} ({desc}) → {vocab} {code}")
+            else:
+                mapped_details.append(f"{cid} ({desc}) → no match")
+        summary = f"Mapped {result.get('fully_mapped', 0)}/{result.get('total_criteria_mapped', 0)} criteria to standard vocabularies."
+        if mapped_details:
+            summary += " Mappings: " + "; ".join(mapped_details[:8]) + "."
         return {
             "terminology_mappings": result,
             "reasoning_steps": state["reasoning_steps"] + [{
                 "step": "Terminology Mapping",
                 "status": "completed",
-                "summary": f"Mapped {result.get('fully_mapped', 0)}/{result.get('total_criteria_mapped', 0)} "
-                          f"criteria to standard vocabularies.",
+                "summary": summary,
             }],
             "status": "terminology_complete",
         }
@@ -244,12 +318,30 @@ def verification_node(state: CohortState) -> dict:
             retrieval_svc,
             summary_text,
         )
+        # Build detailed verification summary
+        overall = result.get('overall_status', 'Unknown')
+        crit_verif = result.get('criteria_verification', [])
+        supported = [c for c in crit_verif if c.get('status', '').upper() == 'SUPPORTED']
+        unsupported = [c for c in crit_verif if 'NOT' in c.get('status', '').upper()]
+        partial = [c for c in crit_verif if 'PARTIAL' in c.get('status', '').upper()]
+        summary_parts = [f"Overall status: {overall}."]
+        if supported:
+            names = [f"{c.get('criterion_id', '')} — {c.get('criterion_description', '')[:50]}" for c in supported]
+            summary_parts.append(f"Supported ({len(supported)}): {', '.join(names)}.")
+        if partial:
+            names = [f"{c.get('criterion_id', '')} — {c.get('criterion_description', '')[:50]}" for c in partial]
+            summary_parts.append(f"Partially supported ({len(partial)}): {'; '.join(names)}.")
+        if unsupported:
+            names = [f"{c.get('criterion_id', '')} — {c.get('criterion_description', '')[:50]}" for c in unsupported]
+            summary_parts.append(f"Not supported ({len(unsupported)}): {'; '.join(names)}.")
+        if result.get('summary'):
+            summary_parts.append(result['summary'])
         return {
             "verification_results": result,
             "reasoning_steps": state["reasoning_steps"] + [{
                 "step": "Final EHR Verification",
                 "status": "completed",
-                "summary": f"Overall status: {result.get('overall_status', 'Unknown')}. {result.get('summary', '')}",
+                "summary": " ".join(summary_parts),
             }],
             "status": "verification_complete",
         }
@@ -281,17 +373,42 @@ def revision_node(state: CohortState) -> dict:
         revised_def = result.get("revised_definition", state["cohort_definition"])
         changes = result.get("changes_made", [])
 
+        # Build detailed revision summary
+        summary_parts = [f"Made {len(changes)} revision(s)."]
+        
+        # Build a lookup for criterion descriptions from the draft
+        crit_lookup = {}
+        inc = state.get("cohort_definition", {}).get("inclusion_criteria", [])
+        exc = state.get("cohort_definition", {}).get("exclusion_criteria", [])
+        for crit in inc + exc:
+            if isinstance(crit, dict):
+                crit_lookup[crit.get("id")] = crit.get("description", "")
+        
+        for change in changes[:5]:
+            if isinstance(change, dict):
+                cid = change.get('criterion_id', '')
+                desc = crit_lookup.get(cid, "")
+                desc_str = f" ({desc[:40]}...)" if desc else ""
+                action = change.get('action', change.get('change', ''))
+                reason = change.get('reason', '')
+                summary_parts.append(f"{cid}{desc_str}: {action}" + (f" (reason: {reason[:80]})" if reason else ""))
+            elif isinstance(change, str):
+                summary_parts.append(change[:120])
+        remaining = result.get("remaining_issues", [])
+        if remaining:
+            remaining_text = [str(r)[:60] if isinstance(r, str) else r.get('issue', str(r))[:60] for r in remaining[:3]]
+            summary_parts.append(f"Remaining issues: {'; '.join(remaining_text)}.")
         return {
             "cohort_definition": revised_def,
             "revision_history": state["revision_history"] + [{
                 "iteration": state["iteration"],
                 "changes": changes,
-                "remaining_issues": result.get("remaining_issues", []),
+                "remaining_issues": remaining,
             }],
             "reasoning_steps": state["reasoning_steps"] + [{
                 "step": f"Revision (iteration {state['iteration']})",
                 "status": "completed",
-                "summary": f"Made {len(changes)} revisions to unsupported criteria.",
+                "summary": " ".join(summary_parts),
             }],
             "iteration": state["iteration"] + 1,
             "status": "revision_complete",
@@ -340,6 +457,10 @@ def should_revise(state: CohortState) -> str:
         return "finalize"
 
     if state["iteration"] >= state["max_iterations"]:
+        return "finalize"
+
+    # Stop early if the last revision iteration made no changes
+    if state["revision_history"] and len(state["revision_history"][-1].get("changes", [])) == 0:
         return "finalize"
 
     return "revise"
