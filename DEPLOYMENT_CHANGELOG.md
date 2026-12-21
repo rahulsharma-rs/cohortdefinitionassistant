@@ -470,3 +470,44 @@ sudo docker start cora-app
 
 Wait for the workers to initialize, then check the live `/cora/api/health`
 endpoint.
+
+## 2026-12-21: Deploy reviewed cohorts and PDF export
+
+Deployed commit `e5cc55713010c5a7376c74deca6c70cf65b0893f` to
+`dockerdeploy` (`138.26.48.61`) for [CORA](https://cora.datalens.uab.edu/cora/).
+The cutover started at `2026-12-21T19:24:52Z`. Public startup checks passed
+at `2026-12-21T19:25:36Z`.
+
+- Image `cora-datalens:e5cc557`, ID `sha256:4fae7ad9779e86f7f8e02883117bf717bdf03e34e8e07e7db252abe5fb43e4be`.
+- Release directory `/var/lib/cora/releases/e5cc557/`. The live `cora-app` uses three Gunicorn gevent workers and binds `127.0.0.1:8081` to container port `8080`.
+- The image builds on the exact previous image. The release adds the three approval stages, catalog-grounded mapping review, GPT-6 Luna with high reasoning, the Gemini option, the i2b2 index, and PDF export. The i2b2 index passed `PRAGMA quick_check` and code lookups and is mounted read-only.
+- Runtime credentials are read from the root-owned release environment file with mode `0600`. The production database is a writable copy of the pre-cutover snapshot. The staging database is separate.
+
+### Verification
+
+- The frontend build and all 10 backend tests passed. The candidate catalog summary matched production across all 287 returned rows. A fixture verified PDF export with an ICD-9-CM fallback. Two identical Gemini submissions opened distinct review runs.
+- The candidate Chrome run with Luna paused at each approval and exported the approved cohort with the expected terminology mappings. The initial candidate download exceeded the temporary proxy's in-memory request buffer. Increasing that buffer in the temporary proxy allowed the export to pass. The temporary proxy and candidate were stopped at cutover.
+- Public HTTPS, health, and catalog summary passed after cutover. The active Nginx configuration matched its backup, and the iframe headers and `http://localhost:3000` CORS preflight matched the pre-cutover baseline. Three worker boots were logged with no errors or tracebacks at the post-test check.
+- The public Chrome run used GPT-6 Luna with high reasoning. All three review stages paused for approval. The final results and downloaded four-page PDF preserved the adult type 2 diabetes cohort, first recorded metformin exposure as index, AKI inclusion on days 1–365, and exclusion of AKI before or on index. The results and PDF included diabetes SNOMED `44054006`, metformin RxNorm `6809`, AKI SNOMED `14669001`, the catalog's ICD-10-CM codes, and matching i2b2 paths. The final i2b2 path continued onto page four.
+
+### Rollback
+
+The prior container is stopped and retained as `cora-app-before-e5cc557`, with
+its original image, database, and mounts. The SQLite backup passed
+`PRAGMA quick_check` and is stored at
+`/var/lib/cora/releases/e5cc557/rollback/pre-cutover-cohort.db`. The earlier
+baseline snapshot, Nginx site copy, and container manifest are in the same
+`rollback` directory.
+
+To restore the prior release, run on `dockerdeploy`:
+
+```bash
+sudo docker stop --timeout 30 cora-app &&
+sudo docker rename cora-app cora-app-e5cc557-rolled-back &&
+sudo docker rename cora-app-before-e5cc557 cora-app &&
+sudo docker start cora-app
+```
+
+After the workers initialize, verify the public `/cora/`, `/cora/api/health`,
+and `/cora/api/catalog/summary` routes. The restored container uses its original
+database. Retain the rolled-back container and the release database for diagnosis.
