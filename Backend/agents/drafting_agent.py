@@ -4,6 +4,7 @@ Cohort Drafting Agent — produces a structured, implementable cohort definition
 import json
 import os
 from services.llm_service import call_llm
+from agents.review_feedback import with_review_feedback
 
 
 PROMPT_FILE = os.path.join(os.path.dirname(__file__), "..", "prompts", "cohort_draft.txt")
@@ -14,7 +15,7 @@ def load_prompt():
         return f.read()
 
 
-def run(user_input: str, study_inference: dict, expanded_criteria: dict) -> dict:
+def run(user_input: str, study_inference: dict, expanded_criteria: dict, *, review: dict | None = None) -> dict:
     """
     Produce a structured cohort definition from the expanded criteria.
 
@@ -33,16 +34,18 @@ def run(user_input: str, study_inference: dict, expanded_criteria: dict) -> dict
 ORIGINAL COHORT DEFINITION:
 {user_input}
 
-INFERRED STUDY DESIGN:
+REVIEWED STUDY DESIGN:
 {json.dumps(study_inference, indent=2)}
 
-EXPANDED CRITERIA:
+REVIEWED CRITERIA AND CATALOG PLAN:
 {json.dumps(expanded_criteria, indent=2)}
 
-Produce a complete, implementable cohort definition with all required sections.
+Use the reviewed criteria and catalog plan where they differ from the reviewed
+study design or original text. Carry forward their eligibility rules, timing,
+and exclusions. Produce a complete cohort definition with all required sections.
 Respond with the JSON structure as specified in your instructions."""
 
-    response = call_llm(prompt, system_prompt=system_prompt, expect_json=True)
+    response = call_llm(with_review_feedback(prompt, review), system_prompt=system_prompt, expect_json=True)
 
     try:
         result = json.loads(response)

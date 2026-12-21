@@ -30,28 +30,28 @@ const PIPELINE_STEPS = [
     label: 'Grounding', 
     subtitle: 'EHR Data Grounding',
     icon: '🎯',
-    description: 'Searches each criterion against the real EHR data catalog to ground speculative criteria in actual available data fields, codes, and patient counts.',
+    description: 'Looks up the approved search terms in their catalog domains and flags missing or ambiguous matches.',
   },
   { 
     key: 'terminology', 
     label: 'Terminology', 
     subtitle: 'Code Mapping',
     icon: '🏷️',
-    description: 'Maps each criterion to standard medical vocabularies — ICD-10, SNOMED CT, LOINC, RxNorm, and CPT — for interoperability and precise cohort extraction.',
+    description: 'Finds standard codes such as SNOMED CT, LOINC, and RxNorm. For diagnoses, it shows recorded ICD-10-CM source codes, or ICD-9-CM when the catalog has no ICD-10-CM mapping.',
   },
   { 
     key: 'verification', 
     label: 'Verification', 
     subtitle: 'Feasibility Check',
     icon: '✅',
-    description: 'Validates every mapped criterion against the EHR catalog to confirm data availability, patient counts, and overall cohort feasibility.',
+    description: 'Checks which approved criteria have exact catalog evidence and what still requires patient-level verification.',
   },
   { 
-    key: 'revision', 
-    label: 'Revision', 
-    subtitle: 'Criteria Adjustment',
-    icon: '🔄',
-    description: 'Automatically adjusts unsupported or partially-supported criteria based on verification results, substituting alternatives that exist in the EHR data.',
+    key: 'readiness',
+    label: 'Readiness',
+    subtitle: 'Remaining Checks',
+    icon: '📋',
+    description: 'Summarizes unresolved catalog matches and patient-level checks for the approved criteria.',
   },
 ];
 
@@ -67,14 +67,11 @@ export default function ProcessSteps({
   activeTabId, 
   onTabChange, 
   hasResult,
-  activeStatus
+  reviewStage
 }) {
   // Filter steps and add Results if available
   const visibleSteps = PIPELINE_STEPS.filter((step) => {
-    if (step.key === 'revision' && !completedSteps.includes('revision') && activeStep !== 'revision') {
-      return false;
-    }
-    if (step.key === 'refinement' && !completedSteps.includes('refinement') && activeStep !== 'refinement') {
+    if (['readiness', 'refinement'].includes(step.key) && !completedSteps.includes(step.key) && activeStep !== step.key) {
       return false;
     }
     return true;
@@ -87,7 +84,7 @@ export default function ProcessSteps({
       label: 'Results', 
       subtitle: 'Final Output',
       icon: '🎯', 
-      description: 'The completed, verified cohort definition with all criteria, terminology mappings, and feasibility verification results.',
+      description: 'The approved cohort definition, exact catalog matches, and remaining checks.',
     });
   }
 
@@ -107,10 +104,13 @@ export default function ProcessSteps({
         
           return (
             <React.Fragment key={tab.key}>
-              <div 
+              <button
+                type="button"
                 className={`pipeline-tab ${isSelected ? 'pipeline-tab--active' : ''} ${isCompleted ? 'pipeline-tab--completed' : ''}`}
                 onClick={() => onTabChange(tab.key)}
                 title={tab.subtitle}
+                aria-pressed={isSelected}
+                disabled={!!reviewStage && reviewStage !== tab.key}
               >
                 <div className={`pipeline-tab__dot ${isActive ? 'pulse-slow' : ''}`}>
                   {isCompleted ? '✓' : index + 1}
@@ -118,7 +118,7 @@ export default function ProcessSteps({
                 <div className="pipeline-tab__title">
                   {tab.label}
                 </div>
-              </div>
+              </button>
               {index < tabs.length - 1 && <div className="pipeline-connector" />}
             </React.Fragment>
           );
@@ -138,6 +138,9 @@ export default function ProcessSteps({
                   <span className="agent-info-panel__badge-dot"></span>
                   Running
                 </span>
+              )}
+              {reviewStage === selectedStep.key && (
+                <span className="agent-info-panel__badge">Waiting for your approval</span>
               )}
               {completedSteps.includes(selectedStep.key) && !isStepActive && (
                 <span className="agent-info-panel__badge agent-info-panel__badge--done">

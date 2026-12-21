@@ -11,6 +11,8 @@ const config = {
 
   // SSE endpoint for streaming cohort refinement
   REFINE_ENDPOINT: `${apiPrefix}/refine-cohort`,
+  REVIEW_ENDPOINT: `${apiPrefix}/refine-cohort/review`,
+  EXPORT_PDF_ENDPOINT: `${apiPrefix}/refine-cohort/export-pdf`,
 
   // Sync endpoint (fallback)
   REFINE_SYNC_ENDPOINT: `${apiPrefix}/refine-cohort-sync`,

@@ -28,6 +28,14 @@ Frontend/npm-debug.log*
 Frontend/yarn-debug.log*
 Frontend/yarn-error.log*
 
+# SSL certificates and private keys — NEVER bake into images
+certificates/
+Backend/.key/
+*.pem
+*.crt
+*.key
+
 # (Optional) You can ignore the database if you plan on mounting it,
 # but since you are explicitly baking it in per your recent changes, we leave it out of this block.
 # database/
+database/i2b2_ontology.sqlite3

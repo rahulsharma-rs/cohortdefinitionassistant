@@ -1,14 +1,8 @@
-"""
-LangGraph orchestration for the cohort refinement workflow.
-
-Workflow:
-  user_input → inference → expansion → drafting → terminology → verification
-                                                                    ├── supported → finalize
-                                                                    └── unsupported → revision → (loop back to drafting)
-"""
+"""Review a cohort draft, then ground it in observed catalog evidence."""
 import json
-from typing import TypedDict, Annotated, Any
-from langgraph.graph import StateGraph, END
+from pathlib import Path
+from typing import TypedDict
+from langgraph.graph import StateGraph, START, END
 
 from agents import (
     inference_agent,
@@ -16,10 +10,8 @@ from agents import (
     drafting_agent,
     terminology_agent,
     verification_agent,
-    revision_agent,
 )
 from services.catalog_service import CatalogService
-from services.vector_service import VectorService
 from services.retrieval_service import RetrievalService
 from config import Config
 
@@ -32,14 +24,13 @@ class CohortState(TypedDict):
     study_inference: dict
     expanded_criteria: dict
     cohort_definition: dict
+    catalog_choices: dict[str, int]
+    grounded_criteria: list
     terminology_mappings: dict
     verification_results: dict
     targeted_domains: list  # List of {domain, csv_id, reason}
-    refinement_index: int   # Current domain being refined
     revision_history: list
     reasoning_steps: list
-    iteration: int
-    max_iterations: int
     status: str
     error: str
 
@@ -47,33 +38,31 @@ class CohortState(TypedDict):
 # ── Shared services (initialized once) ───────────────────────────────────────
 import threading
 
-_catalog_service = None
-_vector_service = None
-_retrieval_service = None
+_services = None
 _services_lock = threading.Lock()
 
 
+def set_catalog_services(catalog):
+    """Reuse the app worker's catalog service."""
+    global _services
+    _services = (catalog, RetrievalService(catalog))
+
+
 def _init_services():
-    global _catalog_service, _vector_service, _retrieval_service
-    if _catalog_service is not None:
-        return _catalog_service, _vector_service, _retrieval_service
-    with _services_lock:
-        # Double-check after acquiring lock
-        if _catalog_service is None:
-            _catalog_service = CatalogService()
-            _vector_service = VectorService()
-            if not _vector_service.is_built:
-                _vector_service.build_index()
-            _retrieval_service = RetrievalService(_catalog_service, _vector_service)
-    return _catalog_service, _vector_service, _retrieval_service
+    if _services is None:
+        with _services_lock:
+            if _services is None:
+                catalog = CatalogService()
+                set_catalog_services(catalog)
+    return _services
 
 
 # ── Node Functions ────────────────────────────────────────────────────────────
 
-def inference_node(state: CohortState) -> dict:
+def inference_node(state: CohortState, *, review=None) -> dict:
     """Run study inference agent."""
     try:
-        result = inference_agent.run(state["user_input"])
+        result = inference_agent.run(state["user_input"], review=review)
         # Build detailed summary
         parts = [f"Study type: {result.get('study_type', 'Unknown')}."]
         if result.get('target_population'):
@@ -103,18 +92,24 @@ def inference_node(state: CohortState) -> dict:
         }
 
 
-def expansion_node(state: CohortState) -> dict:
+def expansion_node(state: CohortState, *, review=None) -> dict:
     """Run criteria expansion agent."""
-    catalog_svc, _, _ = _init_services()
+    catalog_svc, _ = _init_services()
     try:
         domain_summary = catalog_svc.get_domain_summary()
         catalog_desc = catalog_svc.get_catalog_description()
-        summary_text = f"EHR Catalog Summary:\n{json.dumps(domain_summary[:10], indent=2)}\n\nCatalog Description:\n{catalog_desc[:3000]}"
+        source_files = ", ".join(sorted(path.name for path in Path(Config.CATALOG_DIR).glob("*.csv")))
+        summary_text = (
+            f"EHR Catalog Summary:\n{json.dumps(domain_summary[:10], indent=2)}\n\n"
+            f"Catalog Description:\n{catalog_desc[:3000]}\n\n"
+            f"Available catalog files:\n{source_files}"
+        )
 
         result = expansion_agent.run(
             state["user_input"],
             state["study_inference"],
             summary_text,
+            review=review,
         )
         # Build detailed summary of what was expanded
         targeted = result.get("targeted_csvs", [])
@@ -165,13 +160,14 @@ def expansion_node(state: CohortState) -> dict:
         }
 
 
-def drafting_node(state: CohortState) -> dict:
+def drafting_node(state: CohortState, *, review=None) -> dict:
     """Run cohort drafting agent."""
     try:
         result = drafting_agent.run(
             state["user_input"],
             state["study_inference"],
             state["expanded_criteria"],
+            review=review,
         )
         # Build detailed summary of the draft
         inc = result.get("inclusion_criteria", [])
@@ -191,7 +187,6 @@ def drafting_node(state: CohortState) -> dict:
             summary_parts.append(f"Objective: {result['study_objective'][:120]}.")
         return {
             "cohort_definition": result,
-            "refinement_index": 0,
             "reasoning_steps": state["reasoning_steps"] + [{
                 "step": "Initial Draft",
                 "status": "completed",
@@ -210,345 +205,134 @@ def drafting_node(state: CohortState) -> dict:
         }
 
 
+def build_catalog_review(cohort_definition):
+    """Check a draft for unresolved terms before final approval."""
+    _, retrieval = _init_services()
+    mappings = terminology_agent.ground(cohort_definition, retrieval, review_options=True)
+    return [issue for mapping in mappings for issue in mapping["catalog_review"]]
+
+
 def refinement_node(state: CohortState) -> dict:
-    """Run sequential refinement for a specific domain."""
-    from agents import refinement_agent
-    catalog_svc, _, retrieval_svc = _init_services()
-    
-    idx = state["refinement_index"]
-    domains = state["targeted_domains"]
-    
-    if idx >= len(domains):
-        return {"status": "refinement_finished"}
-        
-    target = domains[idx]
-    domain_name = target.get("dimension", "general")
-    csv_id = target.get("csv_id", "unknown")
-    
-    try:
-        # Get description for this specific CSV if possible, or use general
-        catalog_desc = catalog_svc.get_catalog_description()
-        
-        result = refinement_agent.run(
-            state["cohort_definition"],
-            domain_name,
-            f"CSV: {csv_id}. Reason: {target.get('reason')}",
-            retrieval_svc
-        )
-        
-        updated_def = result.get("updated_cohort_definition", state["cohort_definition"])
-        
-        return {
-            "cohort_definition": updated_def,
-            "refinement_index": idx + 1,
-            "reasoning_steps": state["reasoning_steps"] + [{
-                "step": f"Refinement: {domain_name}",
-                "status": "completed",
-                "summary": f"Grounded criteria into {csv_id}. {result.get('refinement_thinking', '')}",
-            }],
-            "status": "refining",
-        }
-    except Exception as e:
-        return {
-            "refinement_index": idx + 1,
-            "reasoning_steps": state["reasoning_steps"] + [{
-                "step": f"Refinement: {domain_name}",
-                "status": "skipped",
-                "summary": f"Failed to refine: {str(e)}",
-            }],
-        }
+    """Resolve the approved search terms against their catalog domains."""
+    _, retrieval = _init_services()
+    grounded = terminology_agent.ground(
+        state["cohort_definition"], retrieval, approved_choices=state.get("catalog_choices"),
+    )
+    found = sum(bool(criterion["mapped_concepts"]) for criterion in grounded)
+    return {
+        "grounded_criteria": grounded,
+        "reasoning_steps": state["reasoning_steps"] + [{
+            "step": "Catalog Grounding",
+            "status": "completed",
+            "summary": f"Found catalog concepts for {found} of {len(grounded)} criteria and index events.",
+        }],
+        "status": "refinement_finished",
+    }
 
 
 def terminology_node(state: CohortState) -> dict:
-    """Run terminology mapping agent."""
-    _, _, retrieval_svc = _init_services()
-    try:
-        result = terminology_agent.run(
-            state["cohort_definition"],
-            retrieval_svc,
-        )
-        # Build detailed summary listing mapped criteria
-        mappings_list = result.get("terminology_mappings", [])
-        mapped_details = []
-        for m in mappings_list:
-            cid = m.get("criterion_id", "")
-            desc = m.get("criterion_description", "")[:60]
-            concepts = m.get("mapped_concepts", [])
-            if concepts:
-                top = concepts[0]
-                vocab = top.get("vocabulary_id", "")
-                code = top.get("concept_code", "")
-                mapped_details.append(f"{cid} ({desc}) → {vocab} {code}")
-            else:
-                mapped_details.append(f"{cid} ({desc}) → no match")
-        summary = f"Mapped {result.get('fully_mapped', 0)}/{result.get('total_criteria_mapped', 0)} criteria to standard vocabularies."
-        if mapped_details:
-            summary += " Mappings: " + "; ".join(mapped_details[:8]) + "."
-        return {
-            "terminology_mappings": result,
-            "reasoning_steps": state["reasoning_steps"] + [{
-                "step": "Terminology Mapping",
-                "status": "completed",
-                "summary": summary,
-            }],
-            "status": "terminology_complete",
-        }
-    except Exception as e:
-        return {
-            "error": f"Terminology mapping failed: {str(e)}",
-            "reasoning_steps": state["reasoning_steps"] + [{
-                "step": "Terminology Mapping",
-                "status": "failed",
-                "summary": str(e),
-            }],
-        }
+    """Attach source codes using the resolved standard concept IDs."""
+    _, retrieval = _init_services()
+    result = terminology_agent.run(
+        state["cohort_definition"], retrieval, grounded=state["grounded_criteria"],
+    )
+    return {
+        "terminology_mappings": result,
+        "reasoning_steps": state["reasoning_steps"] + [{
+            "step": "Terminology Mapping",
+            "status": "completed",
+            "summary": "Checked mapped concepts for recorded ICD source codes and i2b2 ontology paths.",
+        }],
+        "status": "terminology_complete",
+    }
 
 
 def verification_node(state: CohortState) -> dict:
-    """Run EHR verification agent."""
-    catalog_svc, _, retrieval_svc = _init_services()
-    try:
-        domain_summary = catalog_svc.get_domain_summary()
-        catalog_desc = catalog_svc.get_catalog_description()
-        summary_text = f"Domain Summary:\n{json.dumps(domain_summary[:10], indent=2)}\n\nCatalog:\n{catalog_desc[:2000]}"
-
-        result = verification_agent.run(
-            state["cohort_definition"],
-            state["terminology_mappings"],
-            retrieval_svc,
-            summary_text,
-        )
-        # Build detailed verification summary
-        overall = result.get('overall_status', 'Unknown')
-        crit_verif = result.get('criteria_verification', [])
-        supported = [c for c in crit_verif if c.get('status', '').upper() == 'SUPPORTED']
-        unsupported = [c for c in crit_verif if 'NOT' in c.get('status', '').upper()]
-        partial = [c for c in crit_verif if 'PARTIAL' in c.get('status', '').upper()]
-        summary_parts = [f"Overall status: {overall}."]
-        if supported:
-            names = [f"{c.get('criterion_id', '')} — {c.get('criterion_description', '')[:50]}" for c in supported]
-            summary_parts.append(f"Supported ({len(supported)}): {', '.join(names)}.")
-        if partial:
-            names = [f"{c.get('criterion_id', '')} — {c.get('criterion_description', '')[:50]}" for c in partial]
-            summary_parts.append(f"Partially supported ({len(partial)}): {'; '.join(names)}.")
-        if unsupported:
-            names = [f"{c.get('criterion_id', '')} — {c.get('criterion_description', '')[:50]}" for c in unsupported]
-            summary_parts.append(f"Not supported ({len(unsupported)}): {'; '.join(names)}.")
-        if result.get('summary'):
-            summary_parts.append(result['summary'])
-        return {
-            "verification_results": result,
-            "reasoning_steps": state["reasoning_steps"] + [{
-                "step": "Final EHR Verification",
-                "status": "completed",
-                "summary": " ".join(summary_parts),
-            }],
-            "status": "verification_complete",
-        }
-    except Exception as e:
-        return {
-            "error": f"Verification failed: {str(e)}",
-            "reasoning_steps": state["reasoning_steps"] + [{
-                "step": "EHR Verification",
-                "status": "failed",
-                "summary": str(e),
-            }],
-        }
+    """Evaluate catalog coverage for the same concepts shown in the results."""
+    result = verification_agent.run(state["terminology_mappings"])
+    return {
+        "verification_results": result,
+        "reasoning_steps": state["reasoning_steps"] + [{
+            "step": "Catalog Verification",
+            "status": "completed",
+            "summary": result["summary"],
+        }],
+        "status": "verification_complete",
+    }
 
 
-def revision_node(state: CohortState) -> dict:
-    """Run revision agent to fix unsupported criteria."""
-    catalog_svc, _, _ = _init_services()
-    try:
-        domain_summary = catalog_svc.get_domain_summary()
-        catalog_desc = catalog_svc.get_catalog_description()
-        summary_text = f"Domain Summary:\n{json.dumps(domain_summary[:10], indent=2)}\n\n{catalog_desc[:2000]}"
-
-        result = revision_agent.run(
-            state["cohort_definition"],
-            state["verification_results"],
-            summary_text,
-        )
-
-        revised_def = result.get("revised_definition", state["cohort_definition"])
-        changes = result.get("changes_made", [])
-
-        # Build detailed revision summary
-        summary_parts = [f"Made {len(changes)} revision(s)."]
-        
-        # Build a lookup for criterion descriptions from the draft
-        crit_lookup = {}
-        inc = state.get("cohort_definition", {}).get("inclusion_criteria", [])
-        exc = state.get("cohort_definition", {}).get("exclusion_criteria", [])
-        for crit in inc + exc:
-            if isinstance(crit, dict):
-                crit_lookup[crit.get("id")] = crit.get("description", "")
-        
-        for change in changes[:5]:
-            if isinstance(change, dict):
-                cid = change.get('criterion_id', '')
-                desc = crit_lookup.get(cid, "")
-                desc_str = f" ({desc[:40]}...)" if desc else ""
-                action = change.get('action', change.get('change', ''))
-                reason = change.get('reason', '')
-                summary_parts.append(f"{cid}{desc_str}: {action}" + (f" (reason: {reason[:80]})" if reason else ""))
-            elif isinstance(change, str):
-                summary_parts.append(change[:120])
-        remaining = result.get("remaining_issues", [])
-        if remaining:
-            remaining_text = [str(r)[:60] if isinstance(r, str) else r.get('issue', str(r))[:60] for r in remaining[:3]]
-            summary_parts.append(f"Remaining issues: {'; '.join(remaining_text)}.")
-        return {
-            "cohort_definition": revised_def,
-            "revision_history": state["revision_history"] + [{
-                "iteration": state["iteration"],
-                "changes": changes,
-                "remaining_issues": remaining,
-            }],
-            "reasoning_steps": state["reasoning_steps"] + [{
-                "step": f"Revision (iteration {state['iteration']})",
-                "status": "completed",
-                "summary": " ".join(summary_parts),
-            }],
-            "iteration": state["iteration"] + 1,
-            "status": "revision_complete",
-        }
-    except Exception as e:
-        return {
-            "error": f"Revision failed: {str(e)}",
-            "reasoning_steps": state["reasoning_steps"] + [{
-                "step": f"Revision (iteration {state['iteration']})",
-                "status": "failed",
-                "summary": str(e),
-            }],
-        }
+def readiness_node(state: CohortState) -> dict:
+    """Record unresolved evidence without changing approved eligibility rules."""
+    criteria = state["verification_results"]["criteria_verification"]
+    issues = [f'{item["criterion_id"]} {issue}' for item in criteria for issue in item["issues"]]
+    issues = ["The approved cohort definition is preserved.", *issues]
+    return {
+        "reasoning_steps": state["reasoning_steps"] + [{
+            "step": "Cohort Readiness",
+            "status": "completed",
+            "summary": " ".join(issues),
+        }],
+        "status": "readiness_complete",
+    }
 
 
 def finalize_node(state: CohortState) -> dict:
-    """Finalize the cohort definition."""
+    """Return the definition and its catalog evidence."""
     return {
         "status": "finalized",
         "reasoning_steps": state["reasoning_steps"] + [{
             "step": "Finalization",
             "status": "completed",
-            "summary": "Cohort definition finalized and grounded in real EHR data.",
+            "summary": "Prepared the cohort definition and catalog evidence for review.",
         }],
     }
 
 
-# ── Routing ───────────────────────────────────────────────────────────────────
-
-def should_refine(state: CohortState) -> str:
-    """Decide whether to continue refinement or move to terminology."""
-    if state["refinement_index"] < len(state["targeted_domains"]):
-        return "refine"
-    return "terminology"
-
-
-def should_revise(state: CohortState) -> str:
-    """Decide whether to revise or finalize based on verification."""
-    if state.get("error"):
-        return "finalize"
-
-    verification = state.get("verification_results", {})
-    overall_status = verification.get("overall_status", "SUPPORTED")
-
-    if overall_status == "SUPPORTED":
-        return "finalize"
-
-    if state["iteration"] >= state["max_iterations"]:
-        return "finalize"
-
-    # Stop early if the last revision iteration made no changes
-    if state["revision_history"] and len(state["revision_history"][-1].get("changes", [])) == 0:
-        return "finalize"
-
-    return "revise"
-
-
-# ── Graph Construction ────────────────────────────────────────────────────────
-
-def build_graph():
-    """Build and compile the LangGraph cohort refinement graph."""
+def build_graph(*, approved_draft=False):
+    """Run only read-only catalog checks after drafting."""
     graph = StateGraph(CohortState)
+    if not approved_draft:
+        graph.add_node("inference", inference_node)
+        graph.add_node("expansion", expansion_node)
+        graph.add_node("drafting", drafting_node)
 
-    # Add nodes
-    graph.add_node("inference", inference_node)
-    graph.add_node("expansion", expansion_node)
-    graph.add_node("drafting", drafting_node)
     graph.add_node("refinement", refinement_node)
     graph.add_node("terminology", terminology_node)
     graph.add_node("verification", verification_node)
-    graph.add_node("revision", revision_node)
+    graph.add_node("readiness", readiness_node)
     graph.add_node("finalize", finalize_node)
-
-    # Add edges
-    graph.set_entry_point("inference")
-    graph.add_edge("inference", "expansion")
-    graph.add_edge("expansion", "drafting")
-    
-    # Sequential Refinement Loop
-    graph.add_conditional_edges(
-        "drafting",
-        should_refine,
-        {"refine": "refinement", "terminology": "terminology"}
-    )
-    graph.add_conditional_edges(
-        "refinement",
-        should_refine,
-        {"refine": "refinement", "terminology": "terminology"}
-    )
-
-    graph.add_edge("terminology", "verification")
-
-    # Conditional: revise or finalize
-    graph.add_conditional_edges(
-        "verification",
-        should_revise,
-        {
-            "revise": "revision",
-            "finalize": "finalize",
-        },
-    )
-
-    # After revision, loop back to terminology mapping
-    graph.add_edge("revision", "terminology")
-
-    # Finalize ends the graph
-    graph.add_edge("finalize", END)
-
+    nodes = ["refinement", "terminology", "verification", "readiness", "finalize"]
+    if not approved_draft:
+        nodes = ["inference", "expansion", "drafting", *nodes]
+    graph.add_edge(START, nodes[0])
+    for current, following in zip(nodes, nodes[1:]):
+        graph.add_edge(current, following)
+    graph.add_edge(nodes[-1], END)
     return graph.compile()
 
 
-def run_cohort_refinement(user_input: str):
-    """
-    Run the full cohort refinement workflow.
-
-    Args:
-        user_input: Natural language cohort definition.
-
-    Yields:
-        State updates as the workflow progresses.
-    """
-    graph = build_graph()
-
-    initial_state = CohortState(
+def initial_cohort_state(user_input: str) -> CohortState:
+    return CohortState(
         user_input=user_input,
         study_inference={},
         expanded_criteria={},
         cohort_definition={},
+        catalog_choices={},
+        grounded_criteria=[],
         terminology_mappings={},
         verification_results={},
         targeted_domains=[],
-        refinement_index=0,
         revision_history=[],
         reasoning_steps=[],
-        iteration=0,
-        max_iterations=Config.MAX_REVISION_ITERATIONS,
         status="started",
         error="",
     )
 
-    # Stream state updates
-    for state_update in graph.stream(initial_state):
-        yield state_update
+def run_cohort_refinement(user_input: str):
+    """Stream the full workflow for existing programmatic callers."""
+    yield from build_graph().stream(initial_cohort_state(user_input))
+
+
+def run_approved_refinement(state: CohortState):
+    """Stream the automatic stages using the exact reviewed draft and plan."""
+    yield from build_graph(approved_draft=True).stream(state)

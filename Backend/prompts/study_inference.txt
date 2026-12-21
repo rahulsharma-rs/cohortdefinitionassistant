@@ -36,6 +36,7 @@ STRUCTURING THE THINKING:
 
 You MUST respond with valid JSON in this exact format:
 {
+  "review_message": "Tell the user in one or two plain-language sentences what you understood. Separate what they asked for from any assumption or question.",
   "reasoning_chain": "A concise summary of your step-by-step reasoning",
   "study_type": "string",
   "target_population": "string",

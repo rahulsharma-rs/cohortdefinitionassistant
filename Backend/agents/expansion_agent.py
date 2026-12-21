@@ -5,6 +5,7 @@ relevant criteria across 10 dimensions.
 import json
 import os
 from services.llm_service import call_llm
+from agents.review_feedback import with_review_feedback
 
 
 PROMPT_FILE = os.path.join(os.path.dirname(__file__), "..", "prompts", "criteria_expansion.txt")
@@ -15,7 +16,7 @@ def load_prompt():
         return f.read()
 
 
-def run(user_input: str, study_inference: dict, catalog_summary: str) -> dict:
+def run(user_input: str, study_inference: dict, catalog_summary: str, *, review: dict | None = None) -> dict:
     """
     Expand the cohort definition with comprehensive clinical criteria.
 
@@ -34,16 +35,18 @@ def run(user_input: str, study_inference: dict, catalog_summary: str) -> dict:
 ORIGINAL COHORT DEFINITION:
 {user_input}
 
-INFERRED STUDY DESIGN:
+REVIEWED STUDY DESIGN:
 {json.dumps(study_inference, indent=2)}
 
 AVAILABLE EHR DATA SUMMARY:
 {catalog_summary}
 
-Based on the study design and available data, expand the criteria across all 10 dimensions.
+Use the reviewed study design where it differs from the original text.
+Use only catalog sources listed in the available data summary.
+Describe optional or uncertain criteria as proposals for review.
 Respond with the JSON structure as specified in your instructions."""
 
-    response = call_llm(prompt, system_prompt=system_prompt, expect_json=True)
+    response = call_llm(with_review_feedback(prompt, review), system_prompt=system_prompt, expect_json=True)
 
     try:
         result = json.loads(response)

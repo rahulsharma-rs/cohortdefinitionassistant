@@ -2,10 +2,13 @@
 Catalog service — ingests EHR catalog CSVs into SQLite tables.
 Provides query functions for agents to lookup conditions, drugs, procedures, etc.
 """
+from collections import defaultdict
+from csv import DictReader
 import os
 import pandas as pd
 from config import Config
 from database.db import get_connection, init_db
+from services.i2b2_ontology import I2B2Ontology
 
 
 # Mapping from CSV filename patterns to table + metadata
@@ -110,6 +113,7 @@ class CatalogService:
 
     def __init__(self):
         self.catalog_dir = os.path.abspath(Config.CATALOG_DIR)
+        self.i2b2 = I2B2Ontology()
 
     def ingest_all(self):
         """Read all catalog CSVs and load into SQLite."""
@@ -166,6 +170,79 @@ class CatalogService:
                 return f.read()
         return ""
 
+    def find_covered_concepts(
+        self, domain, *, name=None, code=None, vocabulary=None, concept_id=None, search_words=(),
+    ):
+        """Look up exact OMOP concepts with observed data in the requested domain."""
+        from database.db import query_db
+
+        if domain == "measurements":
+            coverage = """
+                SELECT mapped_standard_concept_id AS concept_id,
+                       mapped_standard_concept_name AS concept_name,
+                       mapped_standard_vocabulary_id AS vocabulary_id,
+                       mapped_standard_concept_code AS concept_code,
+                       NULL AS concept_class_id, NULL AS distinct_persons
+                FROM source_concepts
+                WHERE source_table = ? AND mapped_standard_concept_flag = 'S' AND total_rows > 0
+            """
+        else:
+            coverage = """
+                SELECT concept_id, concept_name, vocabulary_id, concept_code,
+                       concept_class_id, distinct_persons
+                FROM standard_concepts
+                WHERE source_table = ? AND standard_concept = 'S' AND total_rows > 0
+            """
+
+        filters = ["concept_id > 0"]
+        values = [domain]
+        for column, value in (("concept_name", name), ("concept_code", code),
+                              ("vocabulary_id", vocabulary), ("concept_id", concept_id)):
+            if value is not None:
+                filters.append(f"{column} = ? COLLATE NOCASE")
+                values.append(value)
+
+        if search_words:
+            # Deduplicate the catalog before ranking labels for review.
+            label = "' ' || REPLACE(REPLACE(REPLACE(REPLACE(LOWER(concept_name), '-', ' '), '/', ' '), '(', ' '), ')', ' ') || ' '"
+            score = " + ".join(f"(INSTR({label}, ?) > 0)" for _ in search_words)
+            words = [f" {word} " for word in search_words]
+            return query_db(
+                f"""WITH covered AS MATERIALIZED (
+                        SELECT concept_id, concept_name, vocabulary_id, concept_code, concept_class_id,
+                               MAX(distinct_persons) AS distinct_persons
+                        FROM ({coverage}) WHERE concept_id > 0
+                        GROUP BY concept_id, concept_name, vocabulary_id, concept_code, concept_class_id
+                    )
+                    SELECT * FROM covered WHERE ({score}) >= ?
+                    ORDER BY ({score}) DESC, LENGTH(concept_name), concept_id LIMIT 6""",
+                [domain, *words, (len(words) + 1) // 2, *words],
+            )
+
+        return query_db(
+            f"""SELECT concept_id, concept_name, vocabulary_id, concept_code, concept_class_id,
+                       MAX(distinct_persons) AS distinct_persons
+                FROM ({coverage}) WHERE {' AND '.join(filters)}
+                GROUP BY concept_id, concept_name, vocabulary_id, concept_code, concept_class_id
+                ORDER BY concept_id""",
+            values,
+        )
+
+    def find_source_concept_ids(self, domain, vocabulary, code):
+        """Resolve an explicit source code to the observed standard concept IDs."""
+        from database.db import query_db
+
+        values = [f"{vocabulary} {code}"]
+        if domain == "measurements" and vocabulary == "LOINC":
+            values.append(code)
+        query = """SELECT DISTINCT mapped_standard_concept_id
+                   FROM source_concepts
+                   WHERE source_table = ? AND mapped_standard_concept_flag = 'S'
+                     AND mapped_standard_concept_id > 0 AND total_rows > 0
+                     AND source_value COLLATE NOCASE IN ({placeholders})"""
+        rows = query_db(query.format(placeholders=", ".join("?" for _ in values)), [domain, *values])
+        return [row["mapped_standard_concept_id"] for row in rows]
+
     def lookup_conditions(self, term: str, limit: int = 20):
         """Search condition concepts by name (case-insensitive LIKE)."""
         from database.db import query_db
@@ -179,6 +256,35 @@ class CatalogService:
                LIMIT ?""",
             (f"%{term}%", limit),
         )
+
+    def read_condition_icd_codes(self, concept_ids: set[int | float]):
+        """Read the recorded ICD source codes for the current terminology pass."""
+        if not concept_ids:
+            return {}
+        path = os.path.join(self.catalog_dir, "09_source_code_coverage_conditions.csv")
+        codes = defaultdict(lambda: defaultdict(set))
+        if not os.path.isfile(path):
+            return {}
+
+        with open(path, encoding="utf-8-sig", newline="") as source:
+            for row in DictReader(source):
+                value = (row.get("SOURCE_VALUE") or "").split(maxsplit=1)
+                if len(value) != 2:
+                    continue
+                vocabulary, code = value[0].upper(), value[1].strip()
+                if vocabulary not in ("ICD10CM", "ICD9CM"):
+                    continue
+                try:
+                    mapped_id = float(row.get("MAPPED_STANDARD_CONCEPT_ID") or "")
+                except ValueError:
+                    continue
+                if mapped_id in concept_ids and mapped_id > 0 and mapped_id.is_integer():
+                    codes[int(mapped_id)][vocabulary].add(code)
+
+        return {
+            concept_id: {vocabulary: sorted(values) for vocabulary, values in source_codes.items()}
+            for concept_id, source_codes in codes.items()
+        }
 
     def lookup_drugs(self, term: str, limit: int = 20):
         """Search drug concepts by name."""

@@ -15,6 +15,7 @@ THINKING ARCHITECTURE: Targeted CSV Refinement
 
 You MUST respond with valid JSON in this exact format:
 {
+  "review_message": "Tell the user in one or two plain-language sentences which criteria you plan to look for and what the available catalog sources can tell you.",
   "csv_selection_thinking": "Explain why you selected specific CSVs for each dimension based on the catalog description",
   "targeted_csvs": [
     {"dimension": "DIAGNOSES", "csv_id": "03_standard_concept_coverage_conditions.csv", "reason": "Primary source for standard condition concepts"},

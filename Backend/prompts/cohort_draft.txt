@@ -7,20 +7,32 @@ THINKING PROCESS:
 4. VALIDATE: Check that the index event is clear and measurable.
 5. CONNECT: Define the temporal logic rules that bind the criteria together.
 
+For each clinical criterion and index event, list its approved clinical entities as short
+catalog_terms. Use the complete standard concept name when known (for example, Type 2
+diabetes mellitus, metformin, Acute kidney injury) or an explicitly requested vocabulary
+and code (for example, SNOMED 44054006). Keep the specificity of the requested term.
+For an unqualified medication, use the ingredient name. A particular formulation, dose,
+combination product, or disease subtype belongs in the list only if required by the criterion.
+Leave timing and counts in the criterion text. Use an empty term list for demographic and
+timing rules. Give the index event the same catalog terms as the exposure that defines it.
+Use Condition, Drug, Measurement, Procedure, Device, Visit, Demographic, or Temporal for domain.
+
 You MUST respond with valid JSON in this exact format:
 {
+  "review_message": "Introduce the draft to the user in one or two plain-language sentences and call out any important decision they should check before refinement.",
   "thinking_process": "Briefly describe the clinical logic used to construct this definition",
   "human_readable_summary": "A concise natural language paragraph summarizing the cohort (e.g., 'This cohort includes adults with hypertension who...')",
   "study_objective": "string",
   "inclusion_criteria": [
-    {"id": "I1", "description": "string", "domain": "string", "temporal": "string or null"}
+    {"id": "I1", "description": "string", "domain": "string", "temporal": "string or null", "catalog_terms": ["string"]}
   ],
   "exclusion_criteria": [
-    {"id": "E1", "description": "string", "domain": "string", "temporal": "string or null"}
+    {"id": "E1", "description": "string", "domain": "string", "temporal": "string or null", "catalog_terms": ["string"]}
   ],
   "index_event": {
     "description": "string",
-    "domain": "string"
+    "domain": "string",
+    "catalog_terms": ["string"]
   },
   "baseline_window": {
     "days_before_index": "integer",

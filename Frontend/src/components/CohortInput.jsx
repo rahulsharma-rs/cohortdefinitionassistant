@@ -1,15 +1,18 @@
 import React, { useState } from 'react';
 
+const DEFAULT_MODEL = 'gpt-6-luna';
+
 /**
  * CohortInput — text area + "Refine Cohort" button.
  */
-export default function CohortInput({ onSubmit, isLoading }) {
+export default function CohortInput({ onSubmit, isLoading, isReviewing }) {
   const [input, setInput] = useState('');
-  const [model, setModel] = useState('gpt-5-nano');
+  const [model, setModel] = useState(DEFAULT_MODEL);
+  const isLocked = isLoading || isReviewing;
 
   const handleSubmit = () => {
     const trimmed = input.trim();
-    if (trimmed && !isLoading) {
+    if (trimmed && !isLocked) {
       onSubmit(trimmed, model);
     }
   };
@@ -48,10 +51,10 @@ export default function CohortInput({ onSubmit, isLoading }) {
           id="model-select" 
           value={model} 
           onChange={(e) => setModel(e.target.value)}
-          disabled={isLoading}
+          disabled={isLocked}
           style={{ width: '100%', padding: '8px', borderRadius: '4px', border: '1px solid var(--color-border)', backgroundColor: 'var(--color-bg)', color: 'var(--color-text)' }}
         >
-          <option value="gpt-5-nano">GPT-5 Nano (OpenAI)</option>
+          <option value={DEFAULT_MODEL}>GPT-6 Luna (High reasoning)</option>
           <option value="gemini-3.1-flash-lite-preview">Gemini 3.1 Flash-Lite Preview</option>
         </select>
       </div>
@@ -63,7 +66,8 @@ export default function CohortInput({ onSubmit, isLoading }) {
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder="Describe the cohort you want to build..."
-        disabled={isLoading}
+        aria-label="Cohort definition"
+        disabled={isLocked}
       />
 
       <div style={{ marginTop: '8px', marginBottom: '12px' }}>
@@ -76,7 +80,7 @@ export default function CohortInput({ onSubmit, isLoading }) {
               key={i}
               className="btn btn--secondary btn--small"
               onClick={() => setInput(ex)}
-              disabled={isLoading}
+              disabled={isLocked}
               style={{ textAlign: 'left', fontSize: '0.75rem', maxWidth: '100%' }}
             >
               {ex.length > 80 ? ex.slice(0, 80) + '…' : ex}
@@ -89,7 +93,7 @@ export default function CohortInput({ onSubmit, isLoading }) {
         <button
           className="btn btn--secondary"
           onClick={() => setInput('')}
-          disabled={isLoading || !input}
+          disabled={isLocked || !input}
         >
           Clear
         </button>
@@ -97,10 +101,10 @@ export default function CohortInput({ onSubmit, isLoading }) {
           id="refine-cohort-btn"
           className="btn btn--primary"
           onClick={handleSubmit}
-          disabled={isLoading || !input.trim()}
+          disabled={isLocked || !input.trim()}
         >
           {isLoading && <span className="btn__spinner" />}
-          {isLoading ? 'Refining…' : 'Refine Cohort'}
+          {isLoading ? 'Working…' : isReviewing ? 'Review in progress' : 'Refine Cohort'}
         </button>
       </div>
     </div>

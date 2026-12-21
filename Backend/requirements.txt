@@ -14,3 +14,4 @@ sentence-transformers
 transformers
 huggingface-hub
 google-cloud-storage==3.4.1
+reportlab==5.1.3

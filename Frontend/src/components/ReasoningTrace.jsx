@@ -8,9 +8,9 @@ export default function ReasoningTrace({ steps, activeTabId, activeStatus, isSte
     return (
       <div className="reasoning-empty">
         <div className="reasoning-empty__icon">🧠</div>
-        <p className="reasoning-empty__title">Waiting for AI reasoning</p>
+        <p className="reasoning-empty__title">{isStepActive ? activeStatus : 'Start with a cohort definition'}</p>
         <p className="reasoning-empty__subtitle">
-          Submit a cohort description to watch the AI think through each step of the refinement process.
+          Review how CORA understood your request, the criteria it plans to use, and the first draft before refinement.
         </p>
       </div>
     );
@@ -21,10 +21,10 @@ export default function ReasoningTrace({ steps, activeTabId, activeStatus, isSte
     inference: 'Inference',
     expansion: 'Expansion',
     drafting: 'Draft',
-    refinement: 'Refinement',
+    refinement: 'Grounding',
     terminology: 'Terminology',
     verification: 'Verification',
-    revision: 'Revision',
+    readiness: 'Readiness',
   };
 
   const filteredSteps = steps.filter(s => {

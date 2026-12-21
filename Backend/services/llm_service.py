@@ -5,9 +5,12 @@ Uses LangChain ChatModels for uniform interface.
 import json
 from config import Config
 from langchain_core.messages import HumanMessage, SystemMessage
-
-
+from tenacity import retry, stop_after_attempt, wait_exponential
 from flask import has_request_context, g
+
+
+OPENAI_REASONING_EFFORT = {"gpt-6-luna": "high", "gpt-6-sol": "low"}
+
 
 def get_llm():
     """Return a LangChain ChatModel based on configured or requested provider."""
@@ -42,19 +45,36 @@ def get_llm():
             model=model_name,
             google_api_key=Config.GOOGLE_API_KEY,
             temperature=0.2,
+            cache=False,
         )
     else:
         from langchain_openai import ChatOpenAI
+
+        reasoning_effort = OPENAI_REASONING_EFFORT.get(model_name)
+        if reasoning_effort:
+            return ChatOpenAI(
+                model=model_name,
+                api_key=Config.OPENAI_API_KEY,
+                reasoning_effort=reasoning_effort,
+                cache=False,
+            )
+
         return ChatOpenAI(
             model=model_name,
             api_key=Config.OPENAI_API_KEY,
             temperature=0.2,
+            cache=False,
         )
 
 
+@retry(
+    stop=stop_after_attempt(3),
+    wait=wait_exponential(multiplier=1, min=2, max=10),
+    reraise=True
+)
 def call_llm(prompt: str, system_prompt: str = "", expect_json: bool = False) -> str:
     """
-    Call the configured LLM with a prompt.
+    Call the configured LLM with a prompt with automatic retries for transient SSL/network issues.
     
     Args:
         prompt: The user/task prompt.
@@ -70,11 +90,12 @@ def call_llm(prompt: str, system_prompt: str = "", expect_json: bool = False) ->
         messages.append(SystemMessage(content=system_prompt))
     messages.append(HumanMessage(content=prompt))
 
-    print(f"--- Calling LLM ({Config.LLM_MODEL}) ---")
+    print("--- Calling LLM ---")
     print(f"System Prompt: {system_prompt[:100]}...")
     print(f"User Prompt: {prompt[:100]}...")
     response = llm.invoke(messages)
-    print("--- LLM Response Received ---")
+    reported_model = response.response_metadata.get("model_name", "unknown model")
+    print(f"--- LLM Response Received ({reported_model}) ---")
     
     content = response.content
     if isinstance(content, list):

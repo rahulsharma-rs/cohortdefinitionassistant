@@ -1,10 +1,14 @@
-# OS files
+# ==============================================================================
+# CORA — .gitignore
+# ==============================================================================
+
+# ---- OS Files ----
 .DS_Store
 Thumbs.db
 .Spotlight-V100
 .Trashes
 
-# IDEs and editors
+# ---- IDEs and Editors ----
 .idea/
 .vscode/
 *.swp
@@ -15,7 +19,7 @@ Thumbs.db
 *.sublime-project
 *.sublime-workspace
 
-# Python
+# ---- Python ----
 __pycache__/
 *.py[cod]
 *$py.class
@@ -24,7 +28,6 @@ __pycache__/
 venv/
 ENV/
 env/
-.env
 .pytest_cache/
 .coverage
 htmlcov/
@@ -33,7 +36,13 @@ build/
 *.egg-info/
 .mypy_cache/
 
-# Node/React (Frontend)
+# ---- Environment / Secrets ----
+.env
+Backend/.env
+**/.env.*
+!.env.template
+
+# ---- Node / React (Frontend) ----
 Frontend/node_modules/
 Frontend/dist/
 Frontend/build/
@@ -42,29 +51,40 @@ Frontend/npm-debug.log*
 Frontend/yarn-debug.log*
 Frontend/yarn-error.log*
 
-# Databases
+# ---- Databases (Large Binary Files) ----
 *.db
 *.sqlite
 *.sqlite3
-Backend/database/cohort.db
-database/cohort.db
-Backend/database/storage/
-database/storage/
+database/
+Backend/database/
 Backend/vector_db/
 
-# Logs
+# ---- Logs ----
 *.log
 Backend/logs/
 
-# Clinical Data (Catalog)
+# ---- Clinical Data (EHR Catalog CSVs) ----
 Backend/catelogue/
-Backend/catelogue/*.csv
-Backend/catelogue/*.txt
 
-# AI Agent System (Antigravity / Gemini)
+# ---- SSL Certificates and Private Keys ----
+certificates/
+Backend/.key/
+*.pem
+*.crt
+
+# ---- Conference Poster Assets ----
+poster/
+
+# ---- AI Agent System (Antigravity / Gemini) ----
 .agent/
 .agents/
 _agent/
 _agents/
 standards/
 .gemini/
+
+# ---- Deployment Docs (optional — kept tracked for reference) ----
+# DEPLOY_LOCAL_IMAGE.md
+# DEPLOY_OPENSTACK_VM.md
+# DEPLOY_OPENSTACK_SUCCESS.md
+# GCP_DEPLOYMENT.md

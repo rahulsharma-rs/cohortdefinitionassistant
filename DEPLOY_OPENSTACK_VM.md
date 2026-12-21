@@ -1,5 +1,8 @@
 # Deploying to an OpenStack Ubuntu VM (with Docker & Nginx)
 
+For updates to the running CORA service, follow the [release plan](DEPLOY_CORA_RELEASE.md).
+The steps below are for a fresh installation.
+
 This guide provides step-by-step instructions for deploying your massive pre-baked Docker container to an OpenStack VM running Ubuntu 24.04 LTS.
 
 We assume your VM already has **Docker** and **Nginx** installed.
@@ -37,11 +40,16 @@ If your code is on GitHub, you can clone it, but you will still need to manually
    scp -r database/ ubuntu@YOUR_VM_IP:~/cora-deployment/database/
    ```
 
-### Option B: Direct Copy via SCP (Easiest for local-only code)
-From your Mac, copy the entire project directory directly to the VM:
+### Option B: Transfer a committed source archive
+
+On your Mac, archive the committed source. Substitute the target VM and release
+directory for the fresh installation.
+
 ```bash
-scp -r /Users/rahulsharma/Dropbox/UBRITE/Projects/cohortdefinitionassistant ubuntu@YOUR_VM_IP:~/cora-deployment
+git archive --format=tar HEAD | ssh ubuntu@YOUR_VM_IP 'mkdir -p ~/cora-deployment && tar -xf - -C ~/cora-deployment'
 ```
+
+Provision the catalog files and database separately before running the image build.
 
 ---
 
@@ -61,21 +69,22 @@ Now that your code and database are on the VM, you can build the container local
 ---
 
 ## Step 4: Run the Docker Container
-Once the image finishes building, run the container in the background. We will bind it exclusively to `127.0.0.1:8080` so that it is securely hidden behind Nginx.
+Once the image finishes building, run the container in the background. Bind it to `127.0.0.1:8081` behind Nginx.
 
 ```bash
 docker run -d \
   --name cora-app \
   --restart unless-stopped \
   --env-file .env \
-  -p 127.0.0.1:8080:8080 \
+  -p 127.0.0.1:8081:8080 \
   cora-datalens:latest
 ```
+*(Note: Binding to port `8081` on the host ensures it doesn't conflict with other services on the VM.)*
 
 ---
 
 ## Step 4: Configure Nginx as a Reverse Proxy
-Nginx will listen on port 80 (the public web) and securely route traffic to your Docker container running on localhost port 8080.
+Nginx will listen on port 80 and route traffic to the Docker container through `127.0.0.1:8081`.
 
 1. Create a new Nginx configuration file:
    ```bash
@@ -89,7 +98,7 @@ Nginx will listen on port 80 (the public web) and securely route traffic to your
        server_name YOUR_DOMAIN_OR_IP;
 
        location / {
-           proxy_pass http://127.0.0.1:8080;
+           proxy_pass http://127.0.0.1:8081;
            proxy_set_header Host $host;
            proxy_set_header X-Real-IP $remote_addr;
            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

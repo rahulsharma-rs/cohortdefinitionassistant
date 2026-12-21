@@ -18,10 +18,13 @@ class Config:
 
     # --- LLM Settings ---
     LLM_PROVIDER = os.getenv("LLM_PROVIDER", "google")  # "google" or "openai"
-    LLM_MODEL = os.getenv("LLM_MODEL", "gemini-3.1-flash-lite")
+    LLM_MODEL = os.getenv("LLM_MODEL", "gpt-6-luna")
 
     # --- Database ---
     SQLITE_DB_PATH = os.getenv("SQLITE_DB_PATH", os.path.join(os.path.dirname(__file__), "..", "database/cohort.db"))
+    I2B2_DB_PATH = os.getenv(
+        "I2B2_DB_PATH", os.path.join(os.path.dirname(SQLITE_DB_PATH), "i2b2_ontology.sqlite3"),
+    )
 
     # --- Vector DB ---
     VECTOR_DB_PATH = os.getenv("VECTOR_DB_PATH", os.path.join(os.path.dirname(__file__), "..", "database/storage"))

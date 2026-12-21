@@ -1,14 +1,30 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { downloadCohortPdf } from '../services/api';
 
 /**
  * RefinedCohortDisplay — card-based display of the final refined cohort.
  */
 export default function RefinedCohortDisplay({ result }) {
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+
   if (!result) return null;
 
   const definition = result.refined_definition || {};
   const verification = result.verification_status || {};
   const terminology = result.terminology_mappings || {};
+
+  async function exportPdf() {
+    setIsExporting(true);
+    setExportError('');
+    try {
+      await downloadCohortPdf(result);
+    } catch (error) {
+      setExportError(error.message || 'CORA could not export the PDF. Please try again.');
+    } finally {
+      setIsExporting(false);
+    }
+  }
 
   // Build a refined cohort definition paragraph if one isn't provided
   const buildCohortParagraph = () => {
@@ -47,7 +63,7 @@ export default function RefinedCohortDisplay({ result }) {
 
   return (
     <div className="card refined-cohort" id="refined-cohort-display">
-      <div className="card__header">
+      <div className="card__header refined-cohort__header">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--color-success)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
           <polyline points="22 4 12 14.01 9 11.01" />
@@ -60,7 +76,16 @@ export default function RefinedCohortDisplay({ result }) {
             )}
           </div>
         </div>
+        <button
+          type="button"
+          className="btn btn--secondary btn--small refined-cohort__export"
+          onClick={exportPdf}
+          disabled={isExporting}
+        >
+          {isExporting ? 'Exporting PDF…' : 'Export PDF'}
+        </button>
       </div>
+      {exportError && <p className="refined-cohort__export-error" role="alert">{exportError}</p>}
 
       {/* Refined Cohort Definition Paragraph — synthesized summary */}
       {cohortParagraph && (
@@ -183,29 +208,41 @@ export default function RefinedCohortDisplay({ result }) {
             <table className="terminology-table">
               <thead>
                 <tr>
-                  <th>Criterion</th>
-                  <th>Concept</th>
-                  <th>Code</th>
-                  <th>Vocabulary</th>
-                  <th>Patients</th>
+                  <th scope="col">Criterion</th>
+                  <th scope="col">Concept</th>
+                  <th scope="col">Standard code</th>
+                  <th scope="col">Vocabulary</th>
+                  <th scope="col">i2b2 mapping</th>
+                  <th scope="col">ICD source codes</th>
+                  <th scope="col">Patients</th>
                 </tr>
               </thead>
               <tbody>
                 {terminology.terminology_mappings
                   .filter((m) => m.mapped_concepts?.length > 0)
-                  .map((mapping, i) => (
-                    mapping.mapped_concepts.slice(0, 2).map((concept, j) => (
-                      <tr key={`${i}-${j}`}>
+                  .map((mapping) => (
+                    mapping.mapped_concepts.map((concept, j) => (
+                      <tr key={`${mapping.criterion_id}-${concept.concept_id}`}>
                         {j === 0 && (
-                          <td rowSpan={Math.min(mapping.mapped_concepts.length, 2)} style={{ fontWeight: 500 }}>
+                          <td rowSpan={mapping.mapped_concepts.length} style={{ fontWeight: 500 }}>
                             {mapping.criterion_id}
                           </td>
                         )}
-                        <td>{concept.concept_name}</td>
+                        <td>
+                          {concept.concept_name}
+                          {concept.match_type === 'reviewed' && <div className="card__subtitle">Approved in review</div>}
+                        </td>
                         <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>
                           {concept.concept_code}
                         </td>
                         <td>{concept.vocabulary_id}</td>
+                        <td><I2b2Mapping mapping={concept.i2b2_mapping} /></td>
+                        <td>
+                          <IcdSourceCodes
+                            icd10cm={concept.icd10cm_source_codes}
+                            icd9cm={concept.icd9cm_source_codes}
+                          />
+                        </td>
                         <td>{concept.patient_count?.toLocaleString() || '—'}</td>
                       </tr>
                     ))
@@ -236,7 +273,7 @@ export default function RefinedCohortDisplay({ result }) {
                 </div>
                 {crit.issues?.length > 0 && (
                   <div style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
-                    {crit.issues.join('; ')}
+                    {crit.issues.join(' ')}
                   </div>
                 )}
                 {crit.suggestions?.length > 0 && (
@@ -260,6 +297,56 @@ export default function RefinedCohortDisplay({ result }) {
             </div>
           )}
         </Section>
+      )}
+    </div>
+  );
+}
+
+function I2b2Mapping({ mapping }) {
+  if (!mapping || mapping.status === 'unavailable') return <span>Ontology unavailable</span>;
+  if (mapping.matches.length === 0) return <span>No coded match</span>;
+
+  const { matches } = mapping;
+  const sourceMatch = mapping.status === 'source_code';
+  return (
+    <div className="i2b2-mapping">
+      <span className="i2b2-mapping__name">{matches[0].name}</span>
+      <span className="i2b2-mapping__type">{sourceMatch ? 'Via recorded ICD source code' : 'Exact vocabulary code'}</span>
+      <details>
+        <summary>{matches.length === 1 ? 'Show i2b2 path' : `Show ${matches.length} i2b2 paths`}</summary>
+        <ul className="i2b2-mapping__paths">
+          {matches.map((match) => (
+            <li key={`${match.vocabulary}-${match.code}-${match.path}`}>
+              <span>{match.name}</span>
+              <code>{match.vocabulary} {match.code}</code>
+              <code className="i2b2-mapping__path">{match.path}</code>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  );
+}
+
+function IcdSourceCodes({ icd10cm = [], icd9cm = [] }) {
+  const hasIcd10 = icd10cm.length > 0;
+  const codes = hasIcd10 ? icd10cm : icd9cm;
+  if (codes.length === 0) return <span aria-label="No ICD source codes in the catalog">—</span>;
+  const visible = codes.slice(0, 3);
+  const remaining = codes.slice(3);
+  return (
+    <div className="icd-source-codes">
+      <span className="icd-source-codes__vocabulary">{hasIcd10 ? 'ICD-10-CM' : 'ICD-9-CM fallback'}</span>
+      <ul className="icd-source-codes__list">
+        {visible.map((code) => <li key={code}><code>{code}</code></li>)}
+      </ul>
+      {remaining.length > 0 && (
+        <details>
+          <summary>Show {remaining.length.toLocaleString()} more</summary>
+          <ul className="icd-source-codes__list">
+            {remaining.map((code) => <li key={code}><code>{code}</code></li>)}
+          </ul>
+        </details>
       )}
     </div>
   );

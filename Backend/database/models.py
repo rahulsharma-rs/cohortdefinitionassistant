@@ -85,6 +85,17 @@ CREATE_TABLES_SQL = [
     """,
     # --- Session tables ---
     """
+    CREATE TABLE IF NOT EXISTS cohort_review_runs (
+        id TEXT PRIMARY KEY,
+        stage TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        model TEXT,
+        state TEXT NOT NULL,
+        expires_at REAL NOT NULL,
+        busy INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS sessions (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_input TEXT NOT NULL,

@@ -209,6 +209,9 @@ body {
 .pipeline-tab {
   display: flex;
   align-items: center;
+  font: inherit;
+  color: inherit;
+  background: transparent;
   gap: var(--space-xs); /* Tighter gap */
   cursor: pointer;
   padding: var(--space-xs) var(--space-sm); /* Reduced padding */
@@ -219,8 +222,12 @@ body {
   flex-shrink: 0; /* Important: don't shrink tabs */
 }
 
-.pipeline-tab:hover {
+.pipeline-tab:hover:not(:disabled) {
   background: var(--color-surface-hover);
+}
+
+.pipeline-tab:disabled {
+  cursor: default;
 }
 
 .pipeline-tab--active {
@@ -318,6 +325,200 @@ body {
 .card__subtitle {
   font-size: 0.85rem;
   color: var(--color-text-secondary);
+}
+
+.cohort-review {
+  max-width: 900px;
+  padding: var(--space-md);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.cohort-review__heading,
+.cohort-review__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.cohort-review__heading {
+  justify-content: space-between;
+}
+
+.cohort-review__heading h2 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.cohort-review__heading span {
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+}
+
+.cohort-review h3,
+.cohort-review h4 {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.cohort-review__message,
+.cohort-review__draft {
+  margin-top: var(--space-sm);
+}
+
+.cohort-review__draft {
+  padding: var(--space-sm) 12px;
+  background: var(--color-info-bg);
+  border-radius: var(--radius-md);
+}
+
+.cohort-review__fields,
+.cohort-review__sources {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.cohort-review__fields dt,
+.cohort-review__controls label {
+  font-weight: 600;
+}
+
+.cohort-review__fields dd {
+  margin: 0;
+}
+
+.cohort-review__fields .cohort-review__fields,
+.cohort-review__list {
+  margin: var(--space-xs) 0;
+}
+
+.cohort-review__list {
+  padding-left: var(--space-lg);
+}
+
+.cohort-review__source {
+  display: block;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cohort-review__changes {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--color-primary-subtle);
+  border-radius: var(--radius-md);
+}
+
+.cohort-review__changes > p,
+.cohort-review__change-list,
+.cohort-review__comparison {
+  margin-top: var(--space-sm);
+}
+
+.cohort-review__change-list {
+  display: grid;
+  gap: 12px;
+  list-style: none;
+}
+
+.cohort-review__comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+
+.cohort-review__comparison > div {
+  padding: var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-hover);
+}
+
+.cohort-review__comparison > div + div {
+  background: var(--color-primary-light);
+}
+
+.cohort-review__comparison-label {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-xs);
+}
+
+.cohort-review__catalog {
+  margin: var(--space-md) 0;
+}
+
+.cohort-review__catalog > p,
+.cohort-review__catalog-issue > p,
+.cohort-review__catalog-options p {
+  color: var(--color-text-secondary);
+  font-size: 0.85rem;
+}
+
+.cohort-review__catalog-issue {
+  margin-top: var(--space-sm);
+  padding: var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.cohort-review__catalog-options {
+  list-style: none;
+  margin-top: var(--space-sm);
+}
+
+.cohort-review__catalog-options li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+  padding: var(--space-sm) 0;
+  border-top: 1px solid var(--color-border-light);
+}
+
+.cohort-review__mapping-dialog {
+  width: min(34rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  padding: var(--space-lg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+}
+
+.cohort-review__mapping-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.cohort-review__mapping-dialog > p,
+.cohort-review__mapping-dialog > ul,
+.cohort-review__mapping-dialog > .cohort-review__actions {
+  margin-top: var(--space-md);
+}
+
+.cohort-review__controls {
+  display: grid;
+  gap: var(--space-sm);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--color-border);
+}
+
+.cohort-review__controls textarea {
+  min-height: 76px;
+  padding: var(--space-sm) 12px;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.cohort-review__error {
+  color: var(--color-error);
 }
 
 /* ── Cohort Input ──────────────────────────────────────────────── */
@@ -598,6 +799,20 @@ body {
   animation: fade-in 0.5s ease;
 }
 
+.refined-cohort__header {
+  flex-wrap: wrap;
+}
+
+.refined-cohort__export {
+  margin-left: auto;
+}
+
+.refined-cohort__export-error {
+  color: var(--color-error);
+  font-size: 0.875rem;
+  margin-bottom: var(--space-md);
+}
+
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -712,6 +927,77 @@ body {
 
 .terminology-table tr:hover td {
   background: var(--color-surface-hover);
+}
+
+.icd-source-codes {
+  min-width: 9rem;
+}
+
+.icd-source-codes__vocabulary {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-bottom: var(--space-xs);
+}
+
+.icd-source-codes__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  list-style: none;
+}
+
+.icd-source-codes summary {
+  margin-top: var(--space-xs);
+  color: var(--color-primary);
+  cursor: pointer;
+}
+
+.icd-source-codes details .icd-source-codes__list {
+  max-height: 8rem;
+  overflow: auto;
+  margin-top: var(--space-xs);
+}
+
+.i2b2-mapping {
+  min-width: 11rem;
+}
+
+.i2b2-mapping__name,
+.i2b2-mapping__type {
+  display: block;
+}
+
+.i2b2-mapping__type {
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+}
+
+.i2b2-mapping summary {
+  color: var(--color-primary);
+  cursor: pointer;
+  margin-top: var(--space-xs);
+}
+
+.i2b2-mapping__paths {
+  list-style: none;
+  max-height: 12rem;
+  overflow: auto;
+}
+
+.i2b2-mapping__paths li {
+  padding-top: var(--space-xs);
+}
+
+.i2b2-mapping__paths code {
+  display: block;
+  font-size: 0.75rem;
+}
+
+.i2b2-mapping__path {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 /* ── Verification Badges ───────────────────────────────────────── */

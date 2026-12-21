@@ -5,6 +5,7 @@ Uses Graph-of-Thought prompting to decompose the reasoning.
 import json
 import os
 from services.llm_service import call_llm
+from agents.review_feedback import with_review_feedback
 
 
 PROMPT_FILE = os.path.join(os.path.dirname(__file__), "..", "prompts", "study_inference.txt")
@@ -15,7 +16,7 @@ def load_prompt():
         return f.read()
 
 
-def run(user_input: str) -> dict:
+def run(user_input: str, *, review: dict | None = None) -> dict:
     """
     Infer study design from user's natural language cohort description.
 
@@ -35,7 +36,7 @@ USER COHORT DEFINITION:
 
 Respond with the JSON structure as specified in your instructions."""
 
-    response = call_llm(prompt, system_prompt=system_prompt, expect_json=True)
+    response = call_llm(with_review_feedback(prompt, review), system_prompt=system_prompt, expect_json=True)
 
     try:
         result = json.loads(response)
